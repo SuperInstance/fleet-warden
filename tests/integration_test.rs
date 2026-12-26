@@ -56,17 +56,29 @@ impl ScanReport {
 }
 
 fn make_scan_report(
-    target_size: u64, pip_size: u64, npm_size: u64,
-    toolchains_size: u64, sessions_size: u64, hf_size: u64, large_size: u64,
+    target_size: u64,
+    pip_size: u64,
+    npm_size: u64,
+    toolchains_size: u64,
+    sessions_size: u64,
+    hf_size: u64,
+    large_size: u64,
 ) -> ScanReport {
     ScanReport {
-        target_dirs_count: 5, target_dirs_size: target_size,
-        pip_cache_size: pip_size, pip_cache_count: 100,
-        npm_cache_size: npm_size, npm_cache_count: 50,
-        old_toolchains_count: 2, old_toolchains_size: toolchains_size,
-        stale_sessions_count: 10, stale_sessions_size: sessions_size,
-        huggingface_count: 3, huggingface_size: hf_size,
-        large_files_count: 1, large_files_size: large_size,
+        target_dirs_count: 5,
+        target_dirs_size: target_size,
+        pip_cache_size: pip_size,
+        pip_cache_count: 100,
+        npm_cache_size: npm_size,
+        npm_cache_count: 50,
+        old_toolchains_count: 2,
+        old_toolchains_size: toolchains_size,
+        stale_sessions_count: 10,
+        stale_sessions_size: sessions_size,
+        huggingface_count: 3,
+        huggingface_size: hf_size,
+        large_files_count: 1,
+        large_files_size: large_size,
     }
 }
 
@@ -88,7 +100,8 @@ impl TestState {
 
 fn parse_history(path: &Path) -> Vec<serde_json::Value> {
     let content = std::fs::read_to_string(path).unwrap_or_default();
-    content.lines()
+    content
+        .lines()
         .filter(|l| !l.is_empty())
         .filter_map(|l| serde_json::from_str(l).ok())
         .collect()
@@ -99,31 +112,48 @@ fn make_sample(timestamp: &str, used: u64, total: u64) -> serde_json::Value {
 }
 
 fn calc_growth_rate(samples: &[serde_json::Value]) -> Option<u64> {
-    if samples.len() < 2 { return None; }
+    if samples.len() < 2 {
+        return None;
+    }
     let first = &samples[0];
     let last = &samples[samples.len() - 1];
     let t1 = chrono::DateTime::parse_from_rfc3339(first["timestamp"].as_str()?).ok()?;
     let t2 = chrono::DateTime::parse_from_rfc3339(last["timestamp"].as_str()?).ok()?;
     let diff_secs = (t2 - t1).num_seconds();
-    if diff_secs <= 0 { return None; }
+    if diff_secs <= 0 {
+        return None;
+    }
     let used1: u64 = first["used_bytes"].as_u64()?;
     let used2: u64 = last["used_bytes"].as_u64()?;
     let bytes_growth = used2.saturating_sub(used1);
     let days = diff_secs as f64 / 86400.0;
     let rate = (bytes_growth as f64 / days) as u64;
-    if rate == 0 { None } else { Some(rate) }
+    if rate == 0 {
+        None
+    } else {
+        Some(rate)
+    }
 }
 
 struct CleanFlags {
-    target_dirs: bool, pip_cache: bool, npm_cache: bool,
-    stale_sessions: Option<u64>, old_toolchains: bool, huggingface: bool, all: bool,
+    target_dirs: bool,
+    pip_cache: bool,
+    npm_cache: bool,
+    stale_sessions: Option<u64>,
+    old_toolchains: bool,
+    huggingface: bool,
+    all: bool,
 }
 
 impl CleanFlags {
     fn any_selected(&self) -> bool {
-        self.target_dirs || self.pip_cache || self.npm_cache
-            || self.stale_sessions.is_some() || self.old_toolchains
-            || self.huggingface || self.all
+        self.target_dirs
+            || self.pip_cache
+            || self.npm_cache
+            || self.stale_sessions.is_some()
+            || self.old_toolchains
+            || self.huggingface
+            || self.all
     }
 }
 
@@ -184,10 +214,14 @@ fn test_scan_report_zero() {
 fn test_state_save_load_roundtrip() {
     let tmp = TempDir::new().unwrap();
     let path = tmp.path().join("state.json");
-    let state = TestState { total_recovered: 1024, ..Default::default() };
+    let state = TestState {
+        total_recovered: 1024,
+        ..Default::default()
+    };
     let content = serde_json::to_string_pretty(&state).unwrap();
     fs::write(&path, &content).unwrap();
-    let loaded: serde_json::Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    let loaded: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(loaded["total_recovered"], 1024);
 }
 
@@ -222,9 +256,13 @@ fn test_history_parse_empty() {
 fn test_history_parse_entries() {
     let tmp = TempDir::new().unwrap();
     let path = tmp.path().join("log.jsonl");
-    fs::write(&path, r#"{"date":"2025-01-01T00:00:00Z","category":"target_dirs","recovered":5000}
+    fs::write(
+        &path,
+        r#"{"date":"2025-01-01T00:00:00Z","category":"target_dirs","recovered":5000}
 {"date":"2025-01-02T00:00:00Z","category":"pip_cache","recovered":16000000000}
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     let entries = parse_history(&path);
     assert_eq!(entries.len(), 2);
     assert_eq!(entries[0]["category"], "target_dirs");
@@ -235,7 +273,11 @@ fn test_history_parse_entries() {
 fn test_history_ignores_malformed() {
     let tmp = TempDir::new().unwrap();
     let path = tmp.path().join("log.jsonl");
-    fs::write(&path, "not json\n{\"date\":\"2025-01-01T00:00:00Z\",\"category\":\"test\",\"recovered\":100}\n").unwrap();
+    fs::write(
+        &path,
+        "not json\n{\"date\":\"2025-01-01T00:00:00Z\",\"category\":\"test\",\"recovered\":100}\n",
+    )
+    .unwrap();
     let entries = parse_history(&path);
     assert_eq!(entries.len(), 1);
 }
@@ -291,8 +333,13 @@ fn test_clean_preserves_source_dirs() {
 #[test]
 fn test_no_clean_targets_default() {
     let flags = CleanFlags {
-        target_dirs: false, pip_cache: false, npm_cache: false,
-        stale_sessions: None, old_toolchains: false, huggingface: false, all: false,
+        target_dirs: false,
+        pip_cache: false,
+        npm_cache: false,
+        stale_sessions: None,
+        old_toolchains: false,
+        huggingface: false,
+        all: false,
     };
     assert!(!flags.any_selected());
 }
@@ -300,8 +347,13 @@ fn test_no_clean_targets_default() {
 #[test]
 fn test_all_flag_selects_everything() {
     let flags = CleanFlags {
-        target_dirs: false, pip_cache: false, npm_cache: false,
-        stale_sessions: None, old_toolchains: false, huggingface: false, all: true,
+        target_dirs: false,
+        pip_cache: false,
+        npm_cache: false,
+        stale_sessions: None,
+        old_toolchains: false,
+        huggingface: false,
+        all: true,
     };
     assert!(flags.any_selected());
 }

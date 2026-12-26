@@ -220,7 +220,11 @@ pub fn scan_old_toolchains() -> Result<(usize, u64)> {
         for entry in entries.flatten() {
             let p = entry.path();
             if p.is_dir() {
-                let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+                let name = p
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
                 let is_active = active.as_ref().map_or(false, |a| name.contains(a));
                 if !is_active {
                     let (s, c) = dir_size(&p);
@@ -249,8 +253,7 @@ pub fn scan_stale_sessions(days: u64) -> Result<(usize, u64)> {
         return Ok((0, 0));
     }
 
-    let cutoff = SystemTime::now()
-        - std::time::Duration::from_secs(days * 24 * 60 * 60);
+    let cutoff = SystemTime::now() - std::time::Duration::from_secs(days * 24 * 60 * 60);
 
     let mut total_size: u64 = 0;
     let mut count: usize = 0;
@@ -315,13 +318,20 @@ pub fn scan_large_files() -> Result<(usize, u64)> {
 fn scan_large_files_recursive(dir: &Path, threshold: u64, count: &mut usize, total_size: &mut u64) {
     // Skip known cache/build dirs
     let skip = |name: &str| -> bool {
-        matches!(name, "target" | "node_modules" | ".git" | "__pycache__" | ".venv" | "venv")
+        matches!(
+            name,
+            "target" | "node_modules" | ".git" | "__pycache__" | ".venv" | "venv"
+        )
     };
 
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             let p = entry.path();
-            let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let name = p
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             if skip(&name) {
                 continue;
             }

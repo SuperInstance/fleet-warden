@@ -91,8 +91,7 @@ pub fn clean_stale_sessions(days: u64) -> Result<()> {
         return Ok(());
     }
 
-    let cutoff = std::time::SystemTime::now()
-        - std::time::Duration::from_secs(days * 24 * 60 * 60);
+    let cutoff = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 24 * 60 * 60);
 
     if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
         for entry in entries.flatten() {
@@ -137,7 +136,11 @@ pub fn clean_old_toolchains() -> Result<()> {
         for entry in entries.flatten() {
             let p = entry.path();
             if p.is_dir() {
-                let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+                let name = p
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_string();
                 let is_active = active.as_ref().map_or(false, |a| name.contains(a));
                 if !is_active {
                     let _ = std::fs::remove_dir_all(&p);

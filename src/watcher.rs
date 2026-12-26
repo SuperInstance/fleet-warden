@@ -43,7 +43,10 @@ fn watch_cycle() -> Result<()> {
 
     // Auto-clean target dirs if disk usage > 80%
     if budget.used_pct > 80.0 {
-        log::warn!("Disk usage at {:.1}%, auto-cleaning target dirs", budget.used_pct);
+        log::warn!(
+            "Disk usage at {:.1}%, auto-cleaning target dirs",
+            budget.used_pct
+        );
 
         let before = crate::scanner::target_dirs_size()?;
         crate::cleaner::clean_target_dirs()?;
