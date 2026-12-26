@@ -143,7 +143,7 @@ fn cmd_check() -> Result<()> {
             report.huggingface_count,
         ),
         (
-            "Large files (>100MB)",
+            "Large files (>100MB, not deleted)",
             report.large_files_size,
             report.large_files_count,
         ),
@@ -194,86 +194,75 @@ fn cmd_clean(targets: CleanTargets) -> Result<()> {
 
     let mut state = state::State::load()?;
     let mut total_recovered: u64 = 0;
+    let mut failed = Vec::new();
+    let mut run = |wanted: bool,
+                   key: &str,
+                   label: &str,
+                   size: &dyn Fn() -> Result<u64>,
+                   clean: &dyn Fn() -> Result<()>|
+     -> Result<()> {
+        if !wanted {
+            return Ok(());
+        }
+        let before = size()?;
+        let outcome = clean();
+        let recovered = before.saturating_sub(size()?);
+        total_recovered = total_recovered.saturating_add(recovered);
+        match outcome {
+            Ok(()) => println!("  ✓ {label}: recovered {}", format_size(recovered, DECIMAL)),
+            Err(e) => {
+                println!("  ✗ {label}: {e:#}");
+                failed.push(key.to_string());
+            }
+        }
+        state.record_cleanup(key, recovered);
+        state.save()
+    };
 
-    if targets.target_dirs {
-        let before = scanner::target_dirs_size()?;
-        cleaner::clean_target_dirs()?;
-        let after = scanner::target_dirs_size()?;
-        let recovered = before.saturating_sub(after);
-        total_recovered += recovered;
-        println!(
-            "  ✓ Target dirs: recovered {}",
-            format_size(recovered, DECIMAL)
-        );
-        state.record_cleanup("target_dirs", recovered);
-    }
+    let days = targets.stale_sessions.unwrap_or(30);
+    run(
+        targets.target_dirs,
+        "target_dirs",
+        "Target dirs",
+        &scanner::target_dirs_size,
+        &cleaner::clean_target_dirs,
+    )?;
+    run(
+        targets.pip_cache,
+        "pip_cache",
+        "Pip cache",
+        &scanner::pip_cache_size,
+        &cleaner::clean_pip_cache,
+    )?;
+    run(
+        targets.npm_cache,
+        "npm_cache",
+        "npm cache",
+        &scanner::npm_cache_size,
+        &cleaner::clean_npm_cache,
+    )?;
+    run(
+        targets.stale_sessions.is_some(),
+        "stale_sessions",
+        &format!("Stale sessions (>{days}d)"),
+        &|| scanner::stale_sessions_size(days),
+        &|| cleaner::clean_stale_sessions(days),
+    )?;
+    run(
+        targets.old_toolchains,
+        "old_toolchains",
+        "Old toolchains",
+        &scanner::old_toolchains_size,
+        &cleaner::clean_old_toolchains,
+    )?;
+    run(
+        targets.huggingface,
+        "huggingface",
+        "HuggingFace",
+        &scanner::huggingface_size,
+        &cleaner::clean_huggingface,
+    )?;
 
-    if targets.pip_cache {
-        let before = scanner::pip_cache_size()?;
-        cleaner::clean_pip_cache()?;
-        let after = scanner::pip_cache_size()?;
-        let recovered = before.saturating_sub(after);
-        total_recovered += recovered;
-        println!(
-            "  ✓ Pip cache: recovered {}",
-            format_size(recovered, DECIMAL)
-        );
-        state.record_cleanup("pip_cache", recovered);
-    }
-
-    if targets.npm_cache {
-        let before = scanner::npm_cache_size()?;
-        cleaner::clean_npm_cache()?;
-        let after = scanner::npm_cache_size()?;
-        let recovered = before.saturating_sub(after);
-        total_recovered += recovered;
-        println!(
-            "  ✓ npm cache: recovered {}",
-            format_size(recovered, DECIMAL)
-        );
-        state.record_cleanup("npm_cache", recovered);
-    }
-
-    if let Some(days) = targets.stale_sessions {
-        let before = scanner::stale_sessions_size(days)?;
-        cleaner::clean_stale_sessions(days)?;
-        let after = scanner::stale_sessions_size(days)?;
-        let recovered = before.saturating_sub(after);
-        total_recovered += recovered;
-        println!(
-            "  ✓ Stale sessions (>{days}d): recovered {}",
-            format_size(recovered, DECIMAL)
-        );
-        state.record_cleanup("stale_sessions", recovered);
-    }
-
-    if targets.old_toolchains {
-        let before = scanner::old_toolchains_size()?;
-        cleaner::clean_old_toolchains()?;
-        let after = scanner::old_toolchains_size()?;
-        let recovered = before.saturating_sub(after);
-        total_recovered += recovered;
-        println!(
-            "  ✓ Old toolchains: recovered {}",
-            format_size(recovered, DECIMAL)
-        );
-        state.record_cleanup("old_toolchains", recovered);
-    }
-
-    if targets.huggingface {
-        let before = scanner::huggingface_size()?;
-        cleaner::clean_huggingface()?;
-        let after = scanner::huggingface_size()?;
-        let recovered = before.saturating_sub(after);
-        total_recovered += recovered;
-        println!(
-            "  ✓ HuggingFace: recovered {}",
-            format_size(recovered, DECIMAL)
-        );
-        state.record_cleanup("huggingface", recovered);
-    }
-
-    state.save()?;
     println!();
     println!(
         "{} Total recovered: {}",
@@ -281,6 +270,9 @@ fn cmd_clean(targets: CleanTargets) -> Result<()> {
         style(format_size(total_recovered, DECIMAL)).bold().green()
     );
 
+    if !failed.is_empty() {
+        anyhow::bail!("not cleaned: {}", failed.join(", "));
+    }
     Ok(())
 }
 
@@ -307,11 +299,7 @@ fn cmd_budget() -> Result<()> {
             "  Growth rate: {}/day (estimated)",
             format_size(rate, DECIMAL)
         );
-        let days_until_full = if rate > 0 {
-            budget.free / rate
-        } else {
-            u64::MAX
-        };
+        let days_until_full = budget.free.checked_div(rate).unwrap_or(u64::MAX);
         let days_str = if days_until_full > 365 {
             "365+".to_string()
         } else {

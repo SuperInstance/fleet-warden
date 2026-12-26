@@ -6,6 +6,9 @@ fn home_dir() -> PathBuf {
 }
 
 pub fn run(interval: u64) -> Result<()> {
+    if interval == 0 {
+        anyhow::bail!("--interval must be at least 1 second");
+    }
     println!("🛡️  Fleet Warden watching with {}s interval", interval);
     println!("   Press Ctrl+C to stop");
     println!();
