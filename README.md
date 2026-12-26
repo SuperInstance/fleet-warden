@@ -9,7 +9,8 @@ Based on real cleanup data: **54 GB recovered** from target dirs (10 GB), old to
 ## Install
 
 ```bash
-cargo install --path .
+cargo install fleet-warden   # see crates.io for the current release
+cargo install --path .       # or from a checkout
 ```
 
 ## Usage
@@ -86,7 +87,7 @@ fleet-warden watch --interval 300
 
 The watcher:
 - Checks disk usage every N seconds
-- Auto-cleans target dirs when `~/repos` disk usage exceeds 80%
+- Auto-cleans target dirs when the disk holding your home directory is over 80% full
 - If still over 80%, also cleans pip and npm caches
 - Logs all activity to `~/.fleet-warden/log.jsonl`
 
@@ -133,13 +134,20 @@ fleet-warden history --limit 10
 
 | Category | Path | Typical Size |
 |---|---|---|
-| Target directories | `~/repos/*/target/` | 5-15 GB |
+| Target directories | `target/` next to a `Cargo.toml`, one or two levels under `~/repos` | 5-15 GB |
 | Pip cache | `~/.cache/pip/` | 5-20 GB |
 | npm cache | `~/.npm/_cacache/` | 1-5 GB |
 | Old Rust toolchains | `~/.rustup/toolchains/` | 5-10 GB |
 | Stale sessions | `~/.openclaw/agents/main/sessions/` | 0.5-2 GB |
-| HuggingFace weights | `~/.cache/huggingface/` | 2-10 GB |
-| Large files | `~/repos/**` (>100MB) | varies |
+| HuggingFace weights | `hub`, `datasets`, `xet`, `modules`, `assets` in `~/.cache/huggingface/` | 2-10 GB |
+| Large files | `~/repos/**` (>100MB) | varies, reported only |
+
+## Safety
+
+- Nothing outside the managed folder is deleted. A link leading out is not followed.
+- Old toolchains: the active one, the default and any set by `rustup override` stay. If rustup cannot say which those are, nothing is deleted. `rust-toolchain` files in your projects are not read; rustup downloads such a toolchain again when needed.
+- Your HuggingFace login token stays.
+- A category that cannot be cleaned is reported, and the exit code is not zero.
 
 ## State & Logging
 
@@ -156,6 +164,10 @@ fleet-warden history --limit 10
 - [humansize](https://crates.io/crates/humansize) — Human-readable file sizes
 - [console](https://crates.io/crates/console) — Terminal styling
 - [indicatif](https://crates.io/crates/indicatif) — Progress bars
+
+## Version history
+
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 

@@ -1,8 +1,6 @@
 use anyhow::Result;
-use rayon::prelude::*;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
 
 #[derive(Debug, Serialize, Clone)]
 pub struct ScanReport {
@@ -23,6 +21,7 @@ pub struct ScanReport {
 }
 
 impl ScanReport {
+    /// Large files are reported only; no command deletes them.
     pub fn total_cleanable(&self) -> u64 {
         self.target_dirs_size
             + self.pip_cache_size
@@ -30,7 +29,6 @@ impl ScanReport {
             + self.old_toolchains_size
             + self.stale_sessions_size
             + self.huggingface_size
-            + self.large_files_size
     }
 }
 
@@ -87,51 +85,36 @@ pub fn dir_size(path: &Path) -> (u64, usize) {
     (total_size, count)
 }
 
-/// Find all target/ directories under ~/repos
-fn find_target_dirs() -> Vec<PathBuf> {
-    let repos = home_dir().join("repos");
-    if !repos.is_dir() {
-        return vec![];
-    }
-
-    let mut results = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(&repos) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                let target = p.join("target");
-                if target.is_dir() {
-                    results.push(target);
-                }
-                // Also check one level deeper for workspaces
-                if let Ok(sub_entries) = std::fs::read_dir(&p) {
-                    for sub in sub_entries.flatten() {
-                        let sp = sub.path();
-                        let target = sp.join("target");
-                        if target.is_dir() {
-                            results.push(target);
-                        }
-                    }
-                }
+/// Size and file count of the paths that would be removed. If the choice
+/// cannot be made safely, say why and count nothing.
+fn measure(paths: impl FnOnce(&Path) -> Result<Vec<PathBuf>>) -> Result<(usize, u64)> {
+    let paths = match crate::cleaner::home_dir().and_then(|h| paths(&h)) {
+        Ok(p) => p,
+        Err(e) => {
+            eprintln!("warning: {e:#}");
+            return Ok((0, 0));
+        }
+    };
+    let (mut count, mut size) = (0, 0);
+    for p in paths {
+        match std::fs::symlink_metadata(&p) {
+            Ok(m) if m.is_dir() => {
+                let (s, c) = dir_size(&p);
+                size += s;
+                count += c;
             }
+            Ok(m) => {
+                size += m.len();
+                count += 1;
+            }
+            Err(_) => {}
         }
     }
-    results
+    Ok((count, size))
 }
 
 pub fn scan_target_dirs() -> Result<(usize, u64)> {
-    let targets = find_target_dirs();
-    let results: Vec<(u64, usize)> = targets
-        .par_iter()
-        .map(|p| {
-            let (s, c) = dir_size(p);
-            (s, c)
-        })
-        .collect();
-
-    let total_size: u64 = results.iter().map(|(s, _)| *s).sum();
-    let total_count: usize = results.iter().map(|(_, c)| *c).sum();
-    Ok((total_count, total_size))
+    measure(crate::cleaner::target_paths)
 }
 
 pub fn target_dirs_size() -> Result<u64> {
@@ -186,52 +169,8 @@ pub fn npm_cache_size() -> Result<u64> {
     Ok(size)
 }
 
-/// Get the active Rust toolchain name
-fn get_active_toolchain() -> Option<String> {
-    let output = std::process::Command::new("rustup")
-        .args(["show", "active-toolchain"])
-        .output()
-        .ok()?;
-
-    if output.status.success() {
-        let s = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        // Output is like "stable-x86_64-unknown-linux-gnu (default)"
-        Some(s.split_whitespace().next()?.to_string())
-    } else {
-        None
-    }
-}
-
-fn get_toolchain_dir() -> PathBuf {
-    home_dir().join(".rustup/toolchains")
-}
-
 pub fn scan_old_toolchains() -> Result<(usize, u64)> {
-    let tc_dir = get_toolchain_dir();
-    if !tc_dir.is_dir() {
-        return Ok((0, 0));
-    }
-
-    let active = get_active_toolchain();
-    let mut total_size: u64 = 0;
-    let mut count: usize = 0;
-
-    if let Ok(entries) = std::fs::read_dir(&tc_dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if p.is_dir() {
-                let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
-                let is_active = active.as_ref().map_or(false, |a| name.contains(a));
-                if !is_active {
-                    let (s, c) = dir_size(&p);
-                    total_size += s;
-                    count += c;
-                }
-            }
-        }
-    }
-
-    Ok((count, total_size))
+    measure(crate::cleaner::toolchain_paths)
 }
 
 pub fn old_toolchains_size() -> Result<u64> {
@@ -239,41 +178,8 @@ pub fn old_toolchains_size() -> Result<u64> {
     Ok(size)
 }
 
-fn get_sessions_dir() -> PathBuf {
-    home_dir().join(".openclaw/agents/main/sessions")
-}
-
 pub fn scan_stale_sessions(days: u64) -> Result<(usize, u64)> {
-    let sessions_dir = get_sessions_dir();
-    if !sessions_dir.is_dir() {
-        return Ok((0, 0));
-    }
-
-    let cutoff = SystemTime::now()
-        - std::time::Duration::from_secs(days * 24 * 60 * 60);
-
-    let mut total_size: u64 = 0;
-    let mut count: usize = 0;
-
-    if let Ok(entries) = std::fs::read_dir(&sessions_dir) {
-        for entry in entries.flatten() {
-            let p = entry.path();
-            if let Ok(md) = std::fs::symlink_metadata(&p) {
-                if md.modified().map_or(false, |t| t < cutoff) {
-                    if md.is_file() {
-                        total_size += md.len();
-                        count += 1;
-                    } else if md.is_dir() {
-                        let (s, c) = dir_size(&p);
-                        total_size += s;
-                        count += c;
-                    }
-                }
-            }
-        }
-    }
-
-    Ok((count, total_size))
+    measure(|h| crate::cleaner::session_paths(h, days))
 }
 
 pub fn stale_sessions_size(days: u64) -> Result<u64> {
@@ -282,13 +188,7 @@ pub fn stale_sessions_size(days: u64) -> Result<u64> {
 }
 
 pub fn scan_huggingface() -> Result<(usize, u64)> {
-    let hf_dir = home_dir().join(".cache/huggingface");
-    if hf_dir.is_dir() {
-        let (size, count) = dir_size(&hf_dir);
-        Ok((count, size))
-    } else {
-        Ok((0, 0))
-    }
+    measure(crate::cleaner::huggingface_paths)
 }
 
 pub fn huggingface_size() -> Result<u64> {
@@ -315,13 +215,20 @@ pub fn scan_large_files() -> Result<(usize, u64)> {
 fn scan_large_files_recursive(dir: &Path, threshold: u64, count: &mut usize, total_size: &mut u64) {
     // Skip known cache/build dirs
     let skip = |name: &str| -> bool {
-        matches!(name, "target" | "node_modules" | ".git" | "__pycache__" | ".venv" | "venv")
+        matches!(
+            name,
+            "target" | "node_modules" | ".git" | "__pycache__" | ".venv" | "venv"
+        )
     };
 
     if let Ok(entries) = std::fs::read_dir(dir) {
         for entry in entries.flatten() {
             let p = entry.path();
-            let name = p.file_name().unwrap_or_default().to_string_lossy().to_string();
+            let name = p
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_string();
             if skip(&name) {
                 continue;
             }

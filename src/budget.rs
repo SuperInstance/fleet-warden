@@ -102,11 +102,7 @@ fn calculate_growth_rate(samples: &[crate::state::BudgetSample]) -> Option<u64> 
         return None;
     }
 
-    let bytes_growth = if last.used_bytes > first.used_bytes {
-        last.used_bytes - first.used_bytes
-    } else {
-        0
-    };
+    let bytes_growth = last.used_bytes.saturating_sub(first.used_bytes);
 
     // Convert to bytes per day
     let days = diff_secs as f64 / 86400.0;

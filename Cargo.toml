@@ -1,10 +1,12 @@
 [package]
 name = "fleet-warden"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Automated disk cleanup daemon for WSL development environments"
 license = "MIT"
 repository = "https://github.com/SuperInstance/fleet-warden"
+readme = "README.md"
+exclude = ["AGENT.md", "CLAUDE.md", "memory/"]
 
 [[bin]]
 name = "fleet-warden"
